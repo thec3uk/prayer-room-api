@@ -120,16 +120,19 @@ def sync_all_churchsuite_groups(self):
             skipped += 1
             continue
 
+        # Reconcile even without a personal token: the bulk membership map
+        # already tells us this user's current groups (fetched with
+        # seed_token), so a missing/revoked personal token must not leave
+        # stale membership rows in place. A personal token is only ever
+        # preferred so new-group detail lookups attribute to that user;
+        # falling back to seed_token still works since it's only used to
+        # fetch group metadata, not anything user-specific.
         social_token = SocialToken.objects.filter(account=social_account).first()
-        if social_token is None:
-            skipped += 1
-            continue
+        token = social_token.token if social_token else seed_token.token
 
         target_group_ids = membership_map.get(contact_id, [])
         try:
-            _reconcile_user_groups(
-                social_account.user, target_group_ids, social_token.token
-            )
+            _reconcile_user_groups(social_account.user, target_group_ids, token)
             synced += 1
         except Exception as e:
             logger.warning(

@@ -100,6 +100,15 @@ class PrayerResourceViewSet(ReadOnlyModelViewSet):
 
 
 class PrayerPraiseRequestViewSet(ModelViewSet):
+    # Editing/deleting a request after submission isn't a supported feature
+    # for anyone, author included (locked out of scope in the PRD). Without
+    # this, ModelViewSet's default update/partial_update/destroy let ANY
+    # group member edit or delete another member's group-private request --
+    # the queryset only checks group membership, not authorship -- and an
+    # edit on a group-visibility request would silently re-run the
+    # "skip moderation, auto-approve" branch on arbitrary new content.
+    http_method_names = ["get", "post", "head", "options"]
+
     queryset = (
         PrayerPraiseRequest.objects.select_related("location")
         .filter(archived_at__isnull=True, approved_at__isnull=False)

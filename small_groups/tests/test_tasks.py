@@ -186,14 +186,54 @@ class SyncAllChurchsuiteGroupsTests(TestCase):
 
         self.assertIn("skipped 1", result)
 
+    @patch("small_groups.tasks.churchsuite.fetch_group_details")
     @patch("small_groups.tasks.churchsuite.fetch_all_active_members")
-    def test_skips_user_with_no_token(self, mock_fetch_all):
+    def test_reconciles_user_with_no_personal_token_using_seed_token(
+        self, mock_fetch_all, mock_fetch_details
+    ):
+        # A revoked/missing personal token must not leave stale membership
+        # rows in place -- reconcile using the seed (bulk-fetch) token
+        # instead of skipping the user entirely.
         self.member_token.delete()
-        mock_fetch_all.return_value = {1: [], 2: []}
+        mock_fetch_all.return_value = {1: [], 2: [52]}
+        mock_fetch_details.return_value = {
+            "id": 52,
+            "name": "Member Group",
+            "ends_at": None,
+        }
 
         result = sync_all_churchsuite_groups()
 
-        self.assertIn("skipped 1", result)
+        self.assertTrue(
+            C3GroupMembership.objects.filter(
+                user=self.member_user, group__churchsuite_id=52
+            ).exists()
+        )
+        self.assertIn("Synced 2", result)
+        self.assertIn("skipped 0", result)
+        mock_fetch_details.assert_called_once_with("staff-tok", 52)
+
+    @patch("small_groups.tasks.churchsuite.fetch_all_active_members")
+    def test_removes_stale_membership_for_user_with_no_personal_token(
+        self, mock_fetch_all
+    ):
+        # The core regression: a user who left a group, and whose own
+        # token is gone, must still have the stale membership removed --
+        # not retained because they were "skipped".
+        stale_group = C3Group.objects.create(name="Old Group", churchsuite_id=99)
+        C3GroupMembership.objects.create(
+            user=self.member_user, group=stale_group, last_synced_at=timezone.now()
+        )
+        self.member_token.delete()
+        mock_fetch_all.return_value = {1: [], 2: []}
+
+        sync_all_churchsuite_groups()
+
+        self.assertFalse(
+            C3GroupMembership.objects.filter(
+                user=self.member_user, group=stale_group
+            ).exists()
+        )
 
     @patch("small_groups.tasks.churchsuite.fetch_group_details")
     @patch("small_groups.tasks.churchsuite.fetch_all_active_members")
