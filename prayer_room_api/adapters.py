@@ -4,9 +4,10 @@ from typing import Any
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from django.conf import settings
 from django.contrib.auth.models import Group
+from django.db import transaction
 from django.http import HttpRequest
 
-from .models import UserProfile
+from small_groups.tasks import sync_churchsuite_groups_for_user
 
 logger = logging.getLogger(__name__)
 
@@ -22,27 +23,23 @@ class SocialAccountAdapter(DefaultSocialAccountAdapter):
 
         if sociallogin.account.provider != "churchsuite":
             return user
-         
-        
+
         moderator_tags = [
             tag
             for tag in sociallogin.account.extra_data.get("tags")
             if tag["id"] in MODERATOR_TAG_IDS
         ]
 
-        if all(moderator_tags):
+        if moderator_tags:
             user.is_staff = True
             user.save()
             group, created = Group.objects.get_or_create(name="Staff")
-            group.users.add(user)
+            user.groups.add(group)
 
-        # print("USER HERE")
-        
-        # contact_id = sociallogin.account.extra_data.get("id")
-        # if contact_id:
-        #     user_profile.churchsuite_contact_id = contact_id
-        #     user_profile.save()
+        # Queue the ChurchSuite small-group membership sync for this new
+        # user. on_commit because the sync task needs the SocialAccount and
+        # SocialToken rows this login just created to actually be committed
+        # before a worker can read them.
+        transaction.on_commit(lambda: sync_churchsuite_groups_for_user.delay(user.pk))
 
-        # UserProfile.objects.get_or_create(user=user)
-        # user_profile, _ = UserProfile.objects.get_or_create(user=user)
         return user

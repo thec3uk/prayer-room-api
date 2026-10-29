@@ -1,5 +1,7 @@
 import logging
 
+from allauth.socialaccount.signals import social_account_updated
+from django.db import transaction
 from django.db.models.signals import pre_save
 from django.dispatch import receiver
 
@@ -30,3 +32,21 @@ def check_response_change(sender, instance, **kwargs):
         # Queue the notification task
         send_response_notification.delay(instance.pk)
         logger.info(f"Queued response notification for prayer request {instance.pk}")
+
+
+@receiver(social_account_updated)
+def sync_group_membership_on_relogin(sender, request, sociallogin, **kwargs):
+    """
+    Refresh ChurchSuite small-group membership on every repeat login.
+    (First-ever login/signup is covered separately by adapters.save_user,
+    since this signal only fires for logins to an *existing* SocialAccount.)
+    """
+    if sociallogin.account.provider != "churchsuite":
+        return
+
+    # Import here to avoid circular imports
+    from small_groups.tasks import sync_churchsuite_groups_for_user
+
+    user_id = sociallogin.user.pk
+    transaction.on_commit(lambda: sync_churchsuite_groups_for_user.delay(user_id))
+    logger.info(f"Queued ChurchSuite group sync for user {user_id}")

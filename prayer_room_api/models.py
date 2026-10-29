@@ -25,6 +25,10 @@ class PrayerPraiseRequest(models.Model):
         PRAYER = "prayer", "Prayer"
         PRAISE = "praise", "Praise"
 
+    class Visibility(models.TextChoices):
+        PUBLIC = "public", "Public"
+        GROUP = "group", "Group"
+
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.DO_NOTHING, null=True, blank=True
     )
@@ -32,6 +36,16 @@ class PrayerPraiseRequest(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     type = models.CharField(
         choices=PrayerType, default=PrayerType.PRAYER, max_length=20
+    )
+    visibility = models.CharField(
+        choices=Visibility, default=Visibility.PUBLIC, max_length=20
+    )
+    group = models.ForeignKey(
+        "small_groups.C3Group",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="prayer_requests",
     )
 
     name = models.TextField(default="Anon")
@@ -48,6 +62,7 @@ class PrayerPraiseRequest(models.Model):
     archived_at = models.DateTimeField(null=True, blank=True)
     approved_at = models.DateTimeField(null=True, blank=True)
     response_skipped_at = models.DateTimeField(null=True, blank=True)
+    published_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return f"{self.name}: {self.content[:10]}"

@@ -207,6 +207,7 @@ class Settings(BaseSettings):
                     "django_prodserver",
                     "django_celery_beat",
                     "prayer_room_api",
+                    "small_groups",
                 ],
             )
         )
