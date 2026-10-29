@@ -5,6 +5,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from prayer_room_api.models import BannedWord, Location, PrayerPraiseRequest
+from prayer_room_api.serializers import PrayerPraiseRequestSerializer
 from small_groups.models import C3Group, C3GroupMembership
 
 
@@ -261,3 +262,48 @@ class PublishedRequestVisibilityTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, 404)
+
+
+class IsMineFieldTests(APITestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.location = Location.objects.create(name="Main", slug="main")
+        self.submitter = User.objects.create_user(
+            username="jenny", email="jenny@example.com"
+        )
+        self.outsider = User.objects.create_user(
+            username="outsider", email="outsider@example.com"
+        )
+        self.group = C3Group.objects.create(name="Wednesday Women", churchsuite_id=1)
+        _add_member(self.group, self.submitter)
+        _add_member(self.group, self.outsider)
+
+        self.group_prayer = PrayerPraiseRequest.objects.create(
+            location=self.location,
+            content="private group prayer",
+            visibility=PrayerPraiseRequest.Visibility.GROUP,
+            group=self.group,
+            created_by=self.submitter,
+            approved_at=timezone.now(),
+        )
+
+    def test_is_mine_true_for_the_original_submitter(self):
+        self.client.force_authenticate(user=self.submitter)
+        response = self.client.get(
+            reverse("prayerpraiserequest-detail", args=[self.group_prayer.pk])
+        )
+
+        self.assertTrue(response.data["is_mine"])
+
+    def test_is_mine_false_for_another_group_member(self):
+        self.client.force_authenticate(user=self.outsider)
+        response = self.client.get(
+            reverse("prayerpraiserequest-detail", args=[self.group_prayer.pk])
+        )
+
+        self.assertFalse(response.data["is_mine"])
+
+    def test_is_mine_false_with_no_request_in_context(self):
+        serializer = PrayerPraiseRequestSerializer(self.group_prayer)
+
+        self.assertFalse(serializer.data["is_mine"])

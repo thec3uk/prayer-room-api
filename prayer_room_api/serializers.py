@@ -56,6 +56,7 @@ class PrayerPraiseRequestSerializer(serializers.ModelSerializer):
     is_flagged = serializers.SerializerMethodField()
     is_archived = serializers.SerializerMethodField()
     is_approved = serializers.SerializerMethodField()
+    is_mine = serializers.SerializerMethodField()
     prayer_count = serializers.IntegerField(read_only=True)
     created_at = serializers.DateTimeField(read_only=True)
     published_at = serializers.DateTimeField(read_only=True)
@@ -77,6 +78,7 @@ class PrayerPraiseRequestSerializer(serializers.ModelSerializer):
             "is_flagged",
             "is_archived",
             "is_approved",
+            "is_mine",
             "created_at",
             "flagged_at",
             "archived_at",
@@ -89,6 +91,12 @@ class PrayerPraiseRequestSerializer(serializers.ModelSerializer):
 
     def get_is_archived(self, obj):
         return bool(obj.archived_at)
+
+    def get_is_mine(self, obj):
+        request = self.context.get("request")
+        if not request or not request.user.is_authenticated:
+            return False
+        return obj.created_by_id == request.user.id
 
     def create(self, validated_data):
         request = self.context.get("request")
@@ -239,10 +247,16 @@ class PrayerResourceSerializer(serializers.ModelSerializer):
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
+    name = serializers.SerializerMethodField()
+
     class Meta:
         model = UserProfile
         fields = [
             "user",
+            "name",
             "enable_digest_notifications",
             "enable_response_notifications",
         ]
+
+    def get_name(self, obj):
+        return obj.user.get_full_name() or obj.user.username

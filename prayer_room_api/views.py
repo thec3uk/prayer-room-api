@@ -252,15 +252,10 @@ class UserProfileViewSet(ReadOnlyModelViewSet):
     ]
     permission_classes = [IsAuthenticated]
 
-    @action(detail=True, methods=["post"])
-    def user_profile(self, request, pk=None):
-        username = request.data.get("username")
-        try:
-            userprofile = UserProfile.objects.get(username=username)
-        except UserProfile.DoesNotExist:
-            return Response({"error": "User profile not found"}, status=404)
-
-        serializer = self.get_serializer(userprofile)
+    @action(detail=False, methods=["get"])
+    def me(self, request):
+        profile, _ = UserProfile.objects.get_or_create(user=request.user)
+        serializer = self.get_serializer(profile)
         return Response(serializer.data)
 
 
