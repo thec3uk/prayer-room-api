@@ -252,19 +252,37 @@ class Settings(BaseSettings):
         "https://prayer.mini.c3.test",
     ]
 
-    # Remix (a separate origin) needs to read the allauth headless session
-    # cookie via a credentialed fetch immediately after the ChurchSuite OAuth
-    # redirect completes, to retrieve its one-time session token. See
-    # StagingSettings/ProdSettings for the SESSION_COOKIE_SAMESITE="None"
-    # pairing this requires over HTTPS.
+    # Remix's login page fetches allauth's browser config (credentialed) so
+    # Django sets the CSRF cookie before the login form is posted.
     CORS_ALLOW_CREDENTIALS = True
 
+    # allauth headless "sub-domain routing": the API (api.prayer.c3.test) sits
+    # under the frontend's domain (prayer.c3.test), so the session and CSRF
+    # cookies are shared with Remix. Remix's login page reads the CSRF cookie,
+    # and Remix's server forwards the session cookie on its API calls.
+    # Consequence: logging in to the admin via http://localhost:8001 no longer
+    # works; use https://api.prayer.c3.test/admin/.
+    SESSION_COOKIE_DOMAIN = "prayer.c3.test"
+    CSRF_COOKIE_DOMAIN = "prayer.c3.test"
+
+    # The Remix origins are here because its login page form-POSTs to allauth's
+    # provider redirect, and Remix's server sends that Origin on API writes.
     CSRF_TRUSTED_ORIGINS = [
         "https://api.prayer.c3.test",
         "https://api.prayer.mini.c3.test",
+        "https://prayer.c3.test",
+        "https://prayer.mini.c3.test",
     ]
 
-    ALLOWED_HOSTS = ["localhost", "127.0.0.1", ".c3.test"]
+    # The Remix hosts are listed exactly, not just via ".c3.test": allauth checks
+    # login callback_url against ALLOWED_HOSTS with exact matching.
+    ALLOWED_HOSTS = [
+        "localhost",
+        "127.0.0.1",
+        ".c3.test",
+        "prayer.c3.test",
+        "prayer.mini.c3.test",
+    ]
 
     # Dev traffic arrives over HTTPS through dev-proxy's Traefik.
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
@@ -312,8 +330,8 @@ class Settings(BaseSettings):
             "account_reset_password_from_key": "https://app.project.org/account/password/reset/key/{key}",
             "account_signup": "https://app.project.org/account/signup",
             # Fallback in case the state containing the `next` URL is lost and the handshake
-            # with the third-party provider fails.
-            "socialaccount_login_error": "https://app.project.org/account/provider/callback",
+            # with the third-party provider fails. Remix's callback page shows ?error=.
+            "socialaccount_login_error": "https://prayer.c3.test/auth/callback",
         }
 
     def PRODUCTION_PROCESSES(self):
@@ -356,13 +374,15 @@ class StagingSettings(Settings):
         "STAGING Tim Creamer Prayer Room <prayer@thec3.uk>", key="DEFAULT_FROM_EMAIL"
     )
 
-    # Required so the allauth headless session cookie can be read via a
-    # credentialed cross-origin fetch from Remix's origin (a different
-    # domain, including ad-hoc Netlify preview URLs here). Mandatory pairing
-    # with Secure; always HTTPS in this environment (SECURE_PROXY_SSL_HEADER
-    # above).
-    SESSION_COOKIE_SAMESITE = "None"
+    # Always HTTPS in this environment (SECURE_PROXY_SSL_HEADER above).
     SESSION_COOKIE_SECURE = True
+
+    # Netlify previews can't share a cookie domain with this API, so they
+    # don't support login. Keep the API's cookies host-only here and don't
+    # inherit the dev .c3.test values.
+    SESSION_COOKIE_DOMAIN = None
+    CSRF_COOKIE_DOMAIN = None
+    CSRF_TRUSTED_ORIGINS = []
 
     def ANYMAIL(self):
         return {
@@ -394,18 +414,26 @@ class ProdSettings(Settings):
     STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
     CORS_ALLOWED_ORIGINS = ["https://prayer.thec3.uk"]
-    CSRF_TRUSTED_ORIGINS = []
+    # Remix's login page form-POSTs to allauth's provider redirect.
+    CSRF_TRUSTED_ORIGINS = ["https://prayer.thec3.uk"]
 
-    ALLOWED_HOSTS = ["api.prayer.thec3.uk"] + [
+    # prayer.thec3.uk is listed so allauth accepts it as a login callback_url
+    # (allauth checks callback URLs against ALLOWED_HOSTS).
+    ALLOWED_HOSTS = ["api.prayer.thec3.uk", "prayer.thec3.uk"] + [
         f"172.17.0.{num}" for num in range(2, 255)
     ]
 
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     CELERY_BROKER_URL = env(env.Required, key="RABBITMQ_URL")
 
-    # See StagingSettings for why this pairing is required.
-    SESSION_COOKIE_SAMESITE = "None"
+    # Always HTTPS in this environment (SECURE_PROXY_SSL_HEADER above).
     SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+
+    # Sub-domain routing, as in dev: api.prayer.thec3.uk shares cookies with
+    # Remix on prayer.thec3.uk.
+    SESSION_COOKIE_DOMAIN = "prayer.thec3.uk"
+    CSRF_COOKIE_DOMAIN = "prayer.thec3.uk"
 
     # Email Configuration - AWS SES via django-anymail
     EMAIL_BACKEND = "anymail.backends.amazon_ses.EmailBackend"
@@ -425,7 +453,7 @@ class ProdSettings(Settings):
             "account_confirm_email": "https://app.project.org/account/verify-email/{key}",
             "account_reset_password_from_key": "https://app.org/account/password/reset/key/{key}",
             "account_signup": "https://app.org/account/signup",
-            "socialaccount_login_error": "https://prayer.thec3.uk/auth/login-error",
+            "socialaccount_login_error": "https://prayer.thec3.uk/auth/callback",
         }
 
 
