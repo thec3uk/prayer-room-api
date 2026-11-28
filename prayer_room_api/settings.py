@@ -247,9 +247,23 @@ class Settings(BaseSettings):
     CORS_ALLOWED_ORIGINS = [
         "http://localhost:4000",
         "http://localhost:5173",
+        "https://prayer.c3.test",
+        "https://prayer.mini.c3.test",
     ]
 
-    ALLOWED_HOSTS = []
+    CSRF_TRUSTED_ORIGINS = [
+        "https://api.prayer.c3.test",
+        "https://api.prayer.mini.c3.test",
+    ]
+
+    ALLOWED_HOSTS = [
+        "localhost",
+        "127.0.0.1",
+        ".c3.test",
+    ]
+
+    # Dev traffic arrives over HTTPS through dev-proxy's Traefik.
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
     INTERNAL_IPS = ["localhost", "127.0.0.1"]
 
@@ -320,6 +334,7 @@ class StagingSettings(Settings):
     STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
     CORS_ALLOWED_ORIGINS = []
+    CSRF_TRUSTED_ORIGINS = []
     CORS_ALLOWED_ORIGIN_REGEXES = [r"https://[\w-]+-\d+--prayer-room\.netlify\.app"]
 
     ALLOWED_HOSTS = ["staging-prayer-room-api.dokku.thec3.uk"] + [
@@ -358,6 +373,7 @@ class ProdSettings(Settings):
     STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
     CORS_ALLOWED_ORIGINS = ["https://prayer.thec3.uk"]
+    CSRF_TRUSTED_ORIGINS = []
 
     ALLOWED_HOSTS = ["api.prayer.thec3.uk"] + [
         f"172.17.0.{num}" for num in range(2, 255)

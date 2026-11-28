@@ -18,11 +18,12 @@ dev:
         echo "already running (pid $(cat .dev.pid))"; exit 0
     fi
     set -m  # own process group, so stop also ends the server's children
-    nohup .venv/bin/python manage.py runserver 8001 > .dev.log 2>&1 &
+    # Loopback only: other devices reach it as https://api.prayer.c3.test via dev-proxy.
+    nohup .venv/bin/python manage.py runserver 127.0.0.1:8001 > .dev.log 2>&1 &
     echo $! > .dev.pid
     sleep 2
     kill -0 "$(cat .dev.pid)" 2>/dev/null || { cat .dev.log; rm -f .dev.pid; exit 1; }
-    echo "prayer-room-api on http://localhost:8001 (pid $(cat .dev.pid)); just logs to follow"
+    echo "prayer-room-api on https://api.prayer.c3.test (http://localhost:8001, pid $(cat .dev.pid)); just logs to follow"
 
 stop:
     #!/usr/bin/env bash
