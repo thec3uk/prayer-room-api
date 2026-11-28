@@ -9,6 +9,20 @@ from small_groups.models import C3Group, C3GroupMembership
 from small_groups.tasks import sync_all_churchsuite_groups, sync_churchsuite_groups_for_user
 
 
+def churchsuite_extra_data(contact_id):
+    """
+    The shape the ChurchSuite provider stores: ChurchSuite's current-user
+    response (resp.json()["data"]), which is the *user account*. Its "id" is
+    the user-account number; the contact is "contact_id".
+    """
+    return {
+        "id": 3,
+        "contact_id": contact_id,
+        "username": "someone",
+        "user_type": "user",
+    }
+
+
 class SyncChurchsuiteGroupsForUserTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
@@ -21,7 +35,7 @@ class SyncChurchsuiteGroupsForUserTests(TestCase):
             user=self.user,
             provider="churchsuite",
             uid="1001",
-            extra_data={"contact_id": 6},
+            extra_data=churchsuite_extra_data(6),
         )
         self.social_token = SocialToken.objects.create(
             app=self.social_app, account=self.social_account, token="tok-abc"
@@ -97,6 +111,14 @@ class SyncChurchsuiteGroupsForUserTests(TestCase):
 
         self.assertEqual(result, "ChurchSuite account has no linked contact_id")
 
+    def test_user_account_id_is_not_used_as_contact_id(self):
+        self.social_account.extra_data = {"id": 6, "user_type": "user"}
+        self.social_account.save()
+
+        result = sync_churchsuite_groups_for_user(self.user.pk)
+
+        self.assertEqual(result, "ChurchSuite account has no linked contact_id")
+
     def test_returns_message_when_no_token(self):
         self.social_token.delete()
 
@@ -126,7 +148,7 @@ class SyncAllChurchsuiteGroupsTests(TestCase):
             user=self.staff_user,
             provider="churchsuite",
             uid="1",
-            extra_data={"contact_id": 1},
+            extra_data=churchsuite_extra_data(1),
         )
         self.staff_token = SocialToken.objects.create(
             app=self.social_app, account=self.staff_account, token="staff-tok"
@@ -139,7 +161,7 @@ class SyncAllChurchsuiteGroupsTests(TestCase):
             user=self.member_user,
             provider="churchsuite",
             uid="2",
-            extra_data={"contact_id": 2},
+            extra_data=churchsuite_extra_data(2),
         )
         self.member_token = SocialToken.objects.create(
             app=self.social_app, account=self.member_account, token="member-tok"

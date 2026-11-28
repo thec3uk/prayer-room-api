@@ -1,6 +1,6 @@
 from allauth.account.models import EmailAddress
 from allauth.socialaccount import providers
-from allauth.socialaccount.providers.base import ProviderAccount
+from allauth.socialaccount.providers.base import ProviderAccount, ProviderException
 from allauth.socialaccount.providers.oauth2.provider import OAuth2Provider
 
 from socialaccount.providers.churchsuite.views import (
@@ -23,7 +23,13 @@ class ChurchsuiteProvider(OAuth2Provider):
         return "socialaccount.providers.churchsuite"
 
     def extract_uid(self, data):
-        return str(data["id"])
+        # The current-user response is the ChurchSuite *user account*: "id" is
+        # the user-account number, "contact_id" the person it belongs to. Link
+        # on the contact, which is what the small-group sync looks up.
+        contact_id = data.get("contact_id")
+        if not contact_id:
+            raise ProviderException("ChurchSuite user has no linked contact")
+        return str(contact_id)
 
     def extract_common_fields(self, data):
         return dict(

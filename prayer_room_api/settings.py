@@ -300,6 +300,12 @@ class Settings(BaseSettings):
     ACCOUNT_LOGIN_METHODS = {"email"}
     SOCIALACCOUNT_ADAPTER = "prayer_room_api.adapters.SocialAccountAdapter"
 
+    # Local dev has no Celery broker or worker, so run tasks immediately, in
+    # process (e.g. the ChurchSuite group sync queued on login). Staging and
+    # Prod override these back to False.
+    CELERY_TASK_ALWAYS_EAGER = True
+    CELERY_TASK_EAGER_PROPAGATES = True
+
     def SOCIALACCOUNT_PROVIDERS(self):
 
         CHURCHSUITE_CLIENT_ID = os.environ["CHURCHSUITE_CLIENT_ID"]
@@ -368,6 +374,9 @@ class StagingSettings(Settings):
 
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     CELERY_BROKER_URL = env(env.Required, key="RABBITMQ_URL")
+    # Real broker and workers here; don't inherit local dev's eager mode.
+    CELERY_TASK_ALWAYS_EAGER = False
+    CELERY_TASK_EAGER_PROPAGATES = False
 
     EMAIL_BACKEND = "anymail.backends.amazon_ses.EmailBackend"
     DEFAULT_FROM_EMAIL = env(
@@ -425,6 +434,9 @@ class ProdSettings(Settings):
 
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     CELERY_BROKER_URL = env(env.Required, key="RABBITMQ_URL")
+    # Real broker and workers here; don't inherit local dev's eager mode.
+    CELERY_TASK_ALWAYS_EAGER = False
+    CELERY_TASK_EAGER_PROPAGATES = False
 
     # Always HTTPS in this environment (SECURE_PROXY_SSL_HEADER above).
     SESSION_COOKIE_SECURE = True
