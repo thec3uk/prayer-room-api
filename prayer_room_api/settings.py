@@ -259,7 +259,15 @@ class Settings(BaseSettings):
     # pairing this requires over HTTPS.
     CORS_ALLOW_CREDENTIALS = True
 
-    ALLOWED_HOSTS = []
+    CSRF_TRUSTED_ORIGINS = [
+        "https://api.prayer.c3.test",
+        "https://api.prayer.mini.c3.test",
+    ]
+
+    ALLOWED_HOSTS = ["localhost", "127.0.0.1", ".c3.test"]
+
+    # Dev traffic arrives over HTTPS through dev-proxy's Traefik.
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
     INTERNAL_IPS = ["localhost", "127.0.0.1"]
 
