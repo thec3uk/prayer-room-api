@@ -330,8 +330,11 @@ class StagingSettings(Settings):
     STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
     CORS_ALLOWED_ORIGINS = []
-    CSRF_TRUSTED_ORIGINS = []
-    CORS_ALLOWED_ORIGIN_REGEXES = [r"https://[\w-]+-\d+--prayer-room\.netlify\.app"]
+    # Anchored at both ends: django-cors-headers checks this with re.match,
+    # which only anchors at the start, so an unanchored pattern would also
+    # match e.g. "https://x-1--prayer-room.netlify.app.evil.com" -- any
+    # origin an attacker controls that merely starts with this prefix.
+    CORS_ALLOWED_ORIGIN_REGEXES = [r"^https://[\w-]+-\d+--prayer-room\.netlify\.app$"]
 
     ALLOWED_HOSTS = ["staging-prayer-room-api.dokku.thec3.uk"] + [
         f"172.17.0.{num}" for num in range(2, 255)
