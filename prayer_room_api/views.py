@@ -28,6 +28,9 @@ EMPTY_QUEUE_MESSAGES = [
     "Empty inbox achieved. Go forth and celebrate!",
     "That's all, folks! The prayer queue has been conquered.",
 ]
+from allauth.headless.contrib.rest_framework.authentication import (
+    XSessionTokenAuthentication,
+)
 from rest_framework import generics
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import action
@@ -115,7 +118,15 @@ class PrayerPraiseRequestViewSet(ModelViewSet):
         .order_by("-created_at")
     )
     serializer_class = PrayerPraiseRequestSerializer
-    authentication_classes = [TokenAuthentication, SessionAuthentication]
+    # TokenAuthentication first: DRF picks the WWW-Authenticate header (and
+    # thus 401 vs 403 on failure) from the *first* configured authenticator,
+    # and XSessionTokenAuthentication doesn't provide one -- keep existing
+    # unauthenticated-response behavior unchanged for non-headless clients.
+    authentication_classes = [
+        TokenAuthentication,
+        SessionAuthentication,
+        XSessionTokenAuthentication,
+    ]
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
@@ -230,7 +241,15 @@ class PrayerPraiseRequestViewSet(ModelViewSet):
 
 class UserProfileViewSet(ReadOnlyModelViewSet):
     serializer_class = UserProfileSerializer
-    authentication_classes = [TokenAuthentication, SessionAuthentication]
+    # TokenAuthentication first: DRF picks the WWW-Authenticate header (and
+    # thus 401 vs 403 on failure) from the *first* configured authenticator,
+    # and XSessionTokenAuthentication doesn't provide one -- keep existing
+    # unauthenticated-response behavior unchanged for non-headless clients.
+    authentication_classes = [
+        TokenAuthentication,
+        SessionAuthentication,
+        XSessionTokenAuthentication,
+    ]
     permission_classes = [IsAuthenticated]
 
     @action(detail=True, methods=["post"])
@@ -246,7 +265,15 @@ class UserProfileViewSet(ReadOnlyModelViewSet):
 
 
 class UpdatePreferencesView(APIView):
-    authentication_classes = [TokenAuthentication, SessionAuthentication]
+    # TokenAuthentication first: DRF picks the WWW-Authenticate header (and
+    # thus 401 vs 403 on failure) from the *first* configured authenticator,
+    # and XSessionTokenAuthentication doesn't provide one -- keep existing
+    # unauthenticated-response behavior unchanged for non-headless clients.
+    authentication_classes = [
+        TokenAuthentication,
+        SessionAuthentication,
+        XSessionTokenAuthentication,
+    ]
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk=None):

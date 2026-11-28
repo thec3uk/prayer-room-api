@@ -252,19 +252,14 @@ class Settings(BaseSettings):
         "https://prayer.mini.c3.test",
     ]
 
-    CSRF_TRUSTED_ORIGINS = [
-        "https://api.prayer.c3.test",
-        "https://api.prayer.mini.c3.test",
-    ]
+    # Remix (a separate origin) needs to read the allauth headless session
+    # cookie via a credentialed fetch immediately after the ChurchSuite OAuth
+    # redirect completes, to retrieve its one-time session token. See
+    # StagingSettings/ProdSettings for the SESSION_COOKIE_SAMESITE="None"
+    # pairing this requires over HTTPS.
+    CORS_ALLOW_CREDENTIALS = True
 
-    ALLOWED_HOSTS = [
-        "localhost",
-        "127.0.0.1",
-        ".c3.test",
-    ]
-
-    # Dev traffic arrives over HTTPS through dev-proxy's Traefik.
-    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    ALLOWED_HOSTS = []
 
     INTERNAL_IPS = ["localhost", "127.0.0.1"]
 
@@ -350,6 +345,14 @@ class StagingSettings(Settings):
         "STAGING Tim Creamer Prayer Room <prayer@thec3.uk>", key="DEFAULT_FROM_EMAIL"
     )
 
+    # Required so the allauth headless session cookie can be read via a
+    # credentialed cross-origin fetch from Remix's origin (a different
+    # domain, including ad-hoc Netlify preview URLs here). Mandatory pairing
+    # with Secure; always HTTPS in this environment (SECURE_PROXY_SSL_HEADER
+    # above).
+    SESSION_COOKIE_SAMESITE = "None"
+    SESSION_COOKIE_SECURE = True
+
     def ANYMAIL(self):
         return {
             "AMAZON_SES_CLIENT_PARAMS": {
@@ -358,10 +361,16 @@ class StagingSettings(Settings):
         }
 
     def HEADLESS_FRONTEND_URLS(self):
+        # account_signup/account_reset_password* are allauth's own
+        # email+password account flows, which nothing in this app's UI
+        # links to (ChurchSuite OAuth is the only real login path) -- left
+        # as placeholders since staging's frontend origin is an ad-hoc
+        # per-PR Netlify URL with no fixed address to point these at anyway.
         return {
             "account_confirm_email": "https://app.project.org/account/verify-email/{key}",
             "account_reset_password_from_key": "https://app.org/account/password/reset/key/{key}",
             "account_signup": "https://app.org/account/signup",
+            "socialaccount_login_error": "https://app.project.org/account/provider/callback",
         }
 
 
@@ -383,6 +392,10 @@ class ProdSettings(Settings):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     CELERY_BROKER_URL = env(env.Required, key="RABBITMQ_URL")
 
+    # See StagingSettings for why this pairing is required.
+    SESSION_COOKIE_SAMESITE = "None"
+    SESSION_COOKIE_SECURE = True
+
     # Email Configuration - AWS SES via django-anymail
     EMAIL_BACKEND = "anymail.backends.amazon_ses.EmailBackend"
     DEFAULT_FROM_EMAIL = env(
@@ -401,6 +414,7 @@ class ProdSettings(Settings):
             "account_confirm_email": "https://app.project.org/account/verify-email/{key}",
             "account_reset_password_from_key": "https://app.org/account/password/reset/key/{key}",
             "account_signup": "https://app.org/account/signup",
+            "socialaccount_login_error": "https://prayer.thec3.uk/auth/login-error",
         }
 
 
