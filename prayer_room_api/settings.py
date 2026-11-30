@@ -207,6 +207,7 @@ class Settings(BaseSettings):
                     "django_prodserver",
                     "django_celery_beat",
                     "prayer_room_api",
+                    "small_groups",
                 ],
             )
         )
@@ -251,15 +252,36 @@ class Settings(BaseSettings):
         "https://prayer.mini.c3.test",
     ]
 
+    # Remix's login page fetches allauth's browser config (credentialed) so
+    # Django sets the CSRF cookie before the login form is posted.
+    CORS_ALLOW_CREDENTIALS = True
+
+    # allauth headless "sub-domain routing": the API (api.prayer.c3.test) sits
+    # under the frontend's domain (prayer.c3.test), so the session and CSRF
+    # cookies are shared with Remix. Remix's login page reads the CSRF cookie,
+    # and Remix's server forwards the session cookie on its API calls.
+    # Consequence: logging in to the admin via http://localhost:8001 no longer
+    # works; use https://api.prayer.c3.test/admin/.
+    SESSION_COOKIE_DOMAIN = "prayer.c3.test"
+    CSRF_COOKIE_DOMAIN = "prayer.c3.test"
+
+    # The Remix origins are here because its login page form-POSTs to allauth's
+    # provider redirect, and Remix's server sends that Origin on API writes.
     CSRF_TRUSTED_ORIGINS = [
         "https://api.prayer.c3.test",
         "https://api.prayer.mini.c3.test",
+        "https://prayer.c3.test",
+        "https://prayer.mini.c3.test",
     ]
 
+    # The Remix hosts are listed exactly, not just via ".c3.test": allauth checks
+    # login callback_url against ALLOWED_HOSTS with exact matching.
     ALLOWED_HOSTS = [
         "localhost",
         "127.0.0.1",
         ".c3.test",
+        "prayer.c3.test",
+        "prayer.mini.c3.test",
     ]
 
     # Dev traffic arrives over HTTPS through dev-proxy's Traefik.
@@ -277,6 +299,12 @@ class Settings(BaseSettings):
     SOCIALACCOUNT_EMAIL_AUTHENTICATION = True
     ACCOUNT_LOGIN_METHODS = {"email"}
     SOCIALACCOUNT_ADAPTER = "prayer_room_api.adapters.SocialAccountAdapter"
+
+    # Local dev has no Celery broker or worker, so run tasks immediately, in
+    # process (e.g. the ChurchSuite group sync queued on login). Staging and
+    # Prod override these back to False.
+    CELERY_TASK_ALWAYS_EAGER = True
+    CELERY_TASK_EAGER_PROPAGATES = True
 
     def SOCIALACCOUNT_PROVIDERS(self):
 
@@ -297,19 +325,22 @@ class Settings(BaseSettings):
     # SOCIALACCOUNT_PROVIDERS['churchsuite']['APP']['client_id'] = CHURCHSUITE_CLIENT_ID
     # SOCIALACCOUNT_PROVIDERS['churchsuite']['APP']['secret'] = CHURCHSUITE_CLIENT_SECRET
 
+    # The Remix site that allauth's emailed links and login errors point at.
+    FRONTEND_URL = "https://prayer.c3.test"
+
     def HEADLESS_FRONTEND_URLS(self):
+        # allauth emails some of these with a key filled in (email
+        # confirmation, password reset), so they must only ever point at our
+        # own site. Remix has no pages for the email/password account flows
+        # (ChurchSuite is the only login), so those links simply 404 there.
         return {
-            "account_confirm_email": "https://app.project.org/account/verify-email/{key}",
-            # Key placeholders are automatically populated. You are free to adjust this
-            # to your own needs, e.g.
-            #
-            # "https://app.project.org/account/email/verify-email?token={key}",
-            "account_reset_password": "https://app.project.org/account/password/reset",
-            "account_reset_password_from_key": "https://app.project.org/account/password/reset/key/{key}",
-            "account_signup": "https://app.project.org/account/signup",
-            # Fallback in case the state containing the `next` URL is lost and the handshake
-            # with the third-party provider fails.
-            "socialaccount_login_error": "https://app.project.org/account/provider/callback",
+            "account_confirm_email": f"{self.FRONTEND_URL}/account/verify-email/{{key}}",
+            "account_reset_password": f"{self.FRONTEND_URL}/account/password/reset",
+            "account_reset_password_from_key": f"{self.FRONTEND_URL}/account/password/reset/key/{{key}}",
+            "account_signup": f"{self.FRONTEND_URL}/account/signup",
+            # Used if the ChurchSuite handshake fails and the original return
+            # address is lost. Remix's callback page shows ?error=.
+            "socialaccount_login_error": f"{self.FRONTEND_URL}/auth/callback",
         }
 
     def PRODUCTION_PROCESSES(self):
@@ -334,8 +365,11 @@ class StagingSettings(Settings):
     STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
     CORS_ALLOWED_ORIGINS = []
-    CSRF_TRUSTED_ORIGINS = []
-    CORS_ALLOWED_ORIGIN_REGEXES = [r"https://[\w-]+-\d+--prayer-room\.netlify\.app"]
+    # Anchored at both ends: django-cors-headers checks this with re.match,
+    # which only anchors at the start, so an unanchored pattern would also
+    # match e.g. "https://x-1--prayer-room.netlify.app.evil.com" -- any
+    # origin an attacker controls that merely starts with this prefix.
+    CORS_ALLOWED_ORIGIN_REGEXES = [r"^https://[\w-]+-\d+--prayer-room\.netlify\.app$"]
 
     ALLOWED_HOSTS = ["staging-prayer-room-api.dokku.thec3.uk"] + [
         f"172.17.0.{num}" for num in range(2, 255)
@@ -343,11 +377,24 @@ class StagingSettings(Settings):
 
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     CELERY_BROKER_URL = env(env.Required, key="RABBITMQ_URL")
+    # Real broker and workers here; don't inherit local dev's eager mode.
+    CELERY_TASK_ALWAYS_EAGER = False
+    CELERY_TASK_EAGER_PROPAGATES = False
 
     EMAIL_BACKEND = "anymail.backends.amazon_ses.EmailBackend"
     DEFAULT_FROM_EMAIL = env(
         "STAGING Tim Creamer Prayer Room <prayer@thec3.uk>", key="DEFAULT_FROM_EMAIL"
     )
+
+    # Always HTTPS in this environment (SECURE_PROXY_SSL_HEADER above).
+    SESSION_COOKIE_SECURE = True
+
+    # Netlify previews can't share a cookie domain with this API, so they
+    # don't support login. Keep the API's cookies host-only here and don't
+    # inherit the dev .c3.test values.
+    SESSION_COOKIE_DOMAIN = None
+    CSRF_COOKIE_DOMAIN = None
+    CSRF_TRUSTED_ORIGINS = []
 
     def ANYMAIL(self):
         return {
@@ -356,12 +403,10 @@ class StagingSettings(Settings):
             },
         }
 
-    def HEADLESS_FRONTEND_URLS(self):
-        return {
-            "account_confirm_email": "https://app.project.org/account/verify-email/{key}",
-            "account_reset_password_from_key": "https://app.org/account/password/reset/key/{key}",
-            "account_signup": "https://app.org/account/signup",
-        }
+    # Staging's frontends are per-PR Netlify previews with no fixed address
+    # (and no login), so point allauth's links at the production site rather
+    # than anywhere we don't control.
+    FRONTEND_URL = "https://prayer.thec3.uk"
 
 
 class ProdSettings(Settings):
@@ -373,14 +418,29 @@ class ProdSettings(Settings):
     STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
     CORS_ALLOWED_ORIGINS = ["https://prayer.thec3.uk"]
-    CSRF_TRUSTED_ORIGINS = []
+    # Remix's login page form-POSTs to allauth's provider redirect.
+    CSRF_TRUSTED_ORIGINS = ["https://prayer.thec3.uk"]
 
-    ALLOWED_HOSTS = ["api.prayer.thec3.uk"] + [
+    # prayer.thec3.uk is listed so allauth accepts it as a login callback_url
+    # (allauth checks callback URLs against ALLOWED_HOSTS).
+    ALLOWED_HOSTS = ["api.prayer.thec3.uk", "prayer.thec3.uk"] + [
         f"172.17.0.{num}" for num in range(2, 255)
     ]
 
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     CELERY_BROKER_URL = env(env.Required, key="RABBITMQ_URL")
+    # Real broker and workers here; don't inherit local dev's eager mode.
+    CELERY_TASK_ALWAYS_EAGER = False
+    CELERY_TASK_EAGER_PROPAGATES = False
+
+    # Always HTTPS in this environment (SECURE_PROXY_SSL_HEADER above).
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+
+    # Sub-domain routing, as in dev: api.prayer.thec3.uk shares cookies with
+    # Remix on prayer.thec3.uk.
+    SESSION_COOKIE_DOMAIN = "prayer.thec3.uk"
+    CSRF_COOKIE_DOMAIN = "prayer.thec3.uk"
 
     # Email Configuration - AWS SES via django-anymail
     EMAIL_BACKEND = "anymail.backends.amazon_ses.EmailBackend"
@@ -395,12 +455,7 @@ class ProdSettings(Settings):
             },
         }
 
-    def HEADLESS_FRONTEND_URLS(self):
-        return {
-            "account_confirm_email": "https://app.project.org/account/verify-email/{key}",
-            "account_reset_password_from_key": "https://app.org/account/password/reset/key/{key}",
-            "account_signup": "https://app.org/account/signup",
-        }
+    FRONTEND_URL = "https://prayer.thec3.uk"
 
 
 # The `use` method will find the right sub-class of ``BaseSettings`` to use

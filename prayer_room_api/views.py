@@ -54,12 +54,14 @@ from .models import (
     Setting,
     UserProfile,
 )
+from .permissions import IsOriginalSubmitter
 from .serializers import (
     HomePageContentSerializer,
     LocationSerializer,
     PrayerInspirationSerializer,
     PrayerPraiseRequestSerializer,
     PrayerResourceSerializer,
+    PublishPrayerPraiseRequestSerializer,
     SettingSerializer,
     UserProfileSerializer,
 )
@@ -98,6 +100,15 @@ class PrayerResourceViewSet(ReadOnlyModelViewSet):
 
 
 class PrayerPraiseRequestViewSet(ModelViewSet):
+    # Editing/deleting a request after submission isn't a supported feature
+    # for anyone, author included (locked out of scope in the PRD). Without
+    # this, ModelViewSet's default update/partial_update/destroy let ANY
+    # group member edit or delete another member's group-private request --
+    # the queryset only checks group membership, not authorship -- and an
+    # edit on a group-visibility request would silently re-run the
+    # "skip moderation, auto-approve" branch on arbitrary new content.
+    http_method_names = ["get", "post", "head", "options"]
+
     queryset = (
         PrayerPraiseRequest.objects.select_related("location")
         .filter(archived_at__isnull=True, approved_at__isnull=False)
@@ -108,11 +119,75 @@ class PrayerPraiseRequestViewSet(ModelViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        qst = super().get_queryset()
-        location = self.request.query_params.get("location")
-        if location:
-            qst = qst.filter(location__slug=location)
-        return qst
+        if self.action == "list":
+            group_slug = self.request.query_params.get("group")
+            if group_slug:
+                return (
+                    PrayerPraiseRequest.objects.select_related("group")
+                    .filter(
+                        visibility=PrayerPraiseRequest.Visibility.GROUP,
+                        archived_at__isnull=True,
+                        group__slug=group_slug,
+                        group__members=self.request.user,
+                    )
+                    .order_by("-created_at")
+                )
+
+            # super().get_queryset() already requires archived_at__isnull=True
+            # and approved_at__isnull=False, so a published-but-not-yet-approved
+            # request is correctly excluded until staff approves it.
+            qst = super().get_queryset().filter(
+                Q(visibility=PrayerPraiseRequest.Visibility.PUBLIC)
+                | Q(published_at__isnull=False)
+            )
+            location = self.request.query_params.get("location")
+            if location:
+                qst = qst.filter(location__slug=location)
+            return qst
+
+        # Detail/action access (retrieve, increment_prayer_count, publish,
+        # etc.): anything public-approved (including a published-and-approved
+        # group request, now genuinely public), or any group content the user
+        # is actually a member of, regardless of query params (there are none
+        # on a detail URL).
+        # .distinct() because the OR below mixes a branch that joins through
+        # group__members with one that doesn't: once a request also matches
+        # the public/published branch (which doesn't care which member row
+        # it's joined against), the join fans out to one row per group
+        # member, duplicating that request in the result set without it.
+        return (
+            PrayerPraiseRequest.objects.select_related("location", "group")
+            .filter(
+                Q(
+                    archived_at__isnull=True,
+                    approved_at__isnull=False,
+                )
+                & (
+                    Q(visibility=PrayerPraiseRequest.Visibility.PUBLIC)
+                    | Q(published_at__isnull=False)
+                )
+                | Q(
+                    visibility=PrayerPraiseRequest.Visibility.GROUP,
+                    archived_at__isnull=True,
+                    group__members=self.request.user,
+                )
+            )
+            .distinct()
+        )
+
+    @action(
+        detail=True,
+        methods=["post"],
+        permission_classes=[IsAuthenticated, IsOriginalSubmitter],
+    )
+    def publish(self, request, pk=None):
+        prayer = self.get_object()
+        serializer = PublishPrayerPraiseRequestSerializer(
+            instance=prayer, data=request.data, context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(PrayerPraiseRequestSerializer(prayer).data)
 
     @action(detail=True, methods=["post"])
     def increment_prayer_count(self, request, pk=None):
@@ -158,15 +233,10 @@ class UserProfileViewSet(ReadOnlyModelViewSet):
     authentication_classes = [TokenAuthentication, SessionAuthentication]
     permission_classes = [IsAuthenticated]
 
-    @action(detail=True, methods=["post"])
-    def user_profile(self, request, pk=None):
-        username = request.data.get("username")
-        try:
-            userprofile = UserProfile.objects.get(username=username)
-        except UserProfile.DoesNotExist:
-            return Response({"error": "User profile not found"}, status=404)
-
-        serializer = self.get_serializer(userprofile)
+    @action(detail=False, methods=["get"])
+    def me(self, request):
+        profile, _ = UserProfile.objects.get_or_create(user=request.user)
+        serializer = self.get_serializer(profile)
         return Response(serializer.data)
 
 
@@ -215,6 +285,10 @@ class PrayerResponseView(ListView):
     def get_queryset(self):
         return (
             PrayerPraiseRequest.objects.select_related("location")
+            .filter(
+                Q(visibility=PrayerPraiseRequest.Visibility.PUBLIC)
+                | Q(published_at__isnull=False)
+            )
             .filter(
                 approved_at__isnull=False,
                 flagged_at__isnull=True,
@@ -278,7 +352,14 @@ class ModerationView(ListView):
     def get_queryset(self):
         return (
             PrayerPraiseRequest.objects.select_related("location")
-            .filter(approved_at__isnull=True, archived_at__isnull=True)
+            .filter(
+                Q(visibility=PrayerPraiseRequest.Visibility.PUBLIC)
+                | Q(published_at__isnull=False)
+            )
+            .filter(
+                approved_at__isnull=True,
+                archived_at__isnull=True,
+            )
             .order_by("-created_at")
         )
 
@@ -388,7 +469,14 @@ class FlaggedView(ListView):
     def get_queryset(self):
         return (
             PrayerPraiseRequest.objects.select_related("location")
-            .filter(flagged_at__isnull=False, archived_at__isnull=True)
+            .filter(
+                Q(visibility=PrayerPraiseRequest.Visibility.PUBLIC)
+                | Q(published_at__isnull=False)
+            )
+            .filter(
+                flagged_at__isnull=False,
+                archived_at__isnull=True,
+            )
             .order_by("-flagged_at")
         )
 
@@ -742,7 +830,10 @@ class StaffDashboardView(TemplateView):
         window_start = window_start.replace(hour=0, minute=0, second=0, microsecond=0)
         last_24h = current - timedelta(hours=24)
 
-        prayers = PrayerPraiseRequest.objects
+        prayers = PrayerPraiseRequest.objects.filter(
+            Q(visibility=PrayerPraiseRequest.Visibility.PUBLIC)
+            | Q(published_at__isnull=False)
+        )
 
         pending_count = prayers.filter(
             approved_at__isnull=True, archived_at__isnull=True

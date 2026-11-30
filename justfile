@@ -34,6 +34,11 @@ stop:
 logs:
     tail -f .dev.log
 
+# Sync ChurchSuite small-group membership now, no worker needed:
+#   just sync-groups --user <username|id>    or    just sync-groups --all
+sync-groups *FLAGS:
+    .venv/bin/python manage.py sync_churchsuite_groups {{FLAGS}}
+
 # Bring the sqlite dev database up to date.
 seed:
     .venv/bin/python manage.py migrate

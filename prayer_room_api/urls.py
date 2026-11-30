@@ -21,6 +21,8 @@ from django.urls import include, path
 from django.views.generic import RedirectView
 from rest_framework.routers import SimpleRouter
 
+from small_groups.views import C3GroupViewSet
+
 from .views import (
     BannedWordCRUDView,
     EmailTemplateCRUDView,
@@ -49,6 +51,7 @@ router.register(r"locations", LocationModelViewSet)
 router.register(r"settings", SettingModelViewSet)
 router.register(r"resources", PrayerResourceViewSet)
 router.register(r"user-profile", UserProfileViewSet, basename="user-profile")
+router.register(r"groups", C3GroupViewSet, basename="c3group")
 
 
 urlpatterns = [

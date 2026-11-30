@@ -171,3 +171,7 @@ cython_debug/
 .pypirc
 .dev.pid
 .dev.log
+
+# Temporary build-out planning docs (kept locally, not committed)
+_build_plan/
+AGENTS.md
