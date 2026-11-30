@@ -325,19 +325,22 @@ class Settings(BaseSettings):
     # SOCIALACCOUNT_PROVIDERS['churchsuite']['APP']['client_id'] = CHURCHSUITE_CLIENT_ID
     # SOCIALACCOUNT_PROVIDERS['churchsuite']['APP']['secret'] = CHURCHSUITE_CLIENT_SECRET
 
+    # The Remix site that allauth's emailed links and login errors point at.
+    FRONTEND_URL = "https://prayer.c3.test"
+
     def HEADLESS_FRONTEND_URLS(self):
+        # allauth emails some of these with a key filled in (email
+        # confirmation, password reset), so they must only ever point at our
+        # own site. Remix has no pages for the email/password account flows
+        # (ChurchSuite is the only login), so those links simply 404 there.
         return {
-            "account_confirm_email": "https://app.project.org/account/verify-email/{key}",
-            # Key placeholders are automatically populated. You are free to adjust this
-            # to your own needs, e.g.
-            #
-            # "https://app.project.org/account/email/verify-email?token={key}",
-            "account_reset_password": "https://app.project.org/account/password/reset",
-            "account_reset_password_from_key": "https://app.project.org/account/password/reset/key/{key}",
-            "account_signup": "https://app.project.org/account/signup",
-            # Fallback in case the state containing the `next` URL is lost and the handshake
-            # with the third-party provider fails. Remix's callback page shows ?error=.
-            "socialaccount_login_error": "https://prayer.c3.test/auth/callback",
+            "account_confirm_email": f"{self.FRONTEND_URL}/account/verify-email/{{key}}",
+            "account_reset_password": f"{self.FRONTEND_URL}/account/password/reset",
+            "account_reset_password_from_key": f"{self.FRONTEND_URL}/account/password/reset/key/{{key}}",
+            "account_signup": f"{self.FRONTEND_URL}/account/signup",
+            # Used if the ChurchSuite handshake fails and the original return
+            # address is lost. Remix's callback page shows ?error=.
+            "socialaccount_login_error": f"{self.FRONTEND_URL}/auth/callback",
         }
 
     def PRODUCTION_PROCESSES(self):
@@ -400,18 +403,10 @@ class StagingSettings(Settings):
             },
         }
 
-    def HEADLESS_FRONTEND_URLS(self):
-        # account_signup/account_reset_password* are allauth's own
-        # email+password account flows, which nothing in this app's UI
-        # links to (ChurchSuite OAuth is the only real login path) -- left
-        # as placeholders since staging's frontend origin is an ad-hoc
-        # per-PR Netlify URL with no fixed address to point these at anyway.
-        return {
-            "account_confirm_email": "https://app.project.org/account/verify-email/{key}",
-            "account_reset_password_from_key": "https://app.org/account/password/reset/key/{key}",
-            "account_signup": "https://app.org/account/signup",
-            "socialaccount_login_error": "https://app.project.org/account/provider/callback",
-        }
+    # Staging's frontends are per-PR Netlify previews with no fixed address
+    # (and no login), so point allauth's links at the production site rather
+    # than anywhere we don't control.
+    FRONTEND_URL = "https://prayer.thec3.uk"
 
 
 class ProdSettings(Settings):
@@ -460,13 +455,7 @@ class ProdSettings(Settings):
             },
         }
 
-    def HEADLESS_FRONTEND_URLS(self):
-        return {
-            "account_confirm_email": "https://app.project.org/account/verify-email/{key}",
-            "account_reset_password_from_key": "https://app.org/account/password/reset/key/{key}",
-            "account_signup": "https://app.org/account/signup",
-            "socialaccount_login_error": "https://prayer.thec3.uk/auth/callback",
-        }
+    FRONTEND_URL = "https://prayer.thec3.uk"
 
 
 # The `use` method will find the right sub-class of ``BaseSettings`` to use
