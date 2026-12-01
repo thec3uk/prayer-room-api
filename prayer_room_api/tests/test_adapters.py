@@ -106,3 +106,21 @@ class SaveUserModeratorTagTests(TestCase):
 
         user.refresh_from_db()
         self.assertFalse(user.is_staff)
+
+    @patch("prayer_room_api.adapters.sync_churchsuite_groups_for_user.delay")
+    def test_signup_without_tags_key_succeeds(self, mock_delay):
+        # ChurchSuite's current-user response has no "tags" key at all.
+        user = User(username="currentshape", email="currentshape@example.com")
+        account = SocialAccount(
+            provider="churchsuite",
+            uid="7893",
+            extra_data={"id": 3, "contact_id": 7893, "username": "someone"},
+        )
+        sociallogin = SocialLogin(user=user, account=account)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            user = self.adapter.save_user(self._build_request(), sociallogin)
+
+        user.refresh_from_db()
+        self.assertFalse(user.is_staff)
+        mock_delay.assert_called_once_with(user.pk)

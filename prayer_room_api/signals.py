@@ -1,6 +1,6 @@
 import logging
 
-from allauth.socialaccount.signals import social_account_updated
+from allauth.socialaccount.signals import social_account_added, social_account_updated
 from django.db import transaction
 from django.db.models.signals import pre_save
 from django.dispatch import receiver
@@ -35,11 +35,15 @@ def check_response_change(sender, instance, **kwargs):
 
 
 @receiver(social_account_updated)
-def sync_group_membership_on_relogin(sender, request, sociallogin, **kwargs):
+@receiver(social_account_added)
+def sync_group_membership_on_login(sender, request, sociallogin, **kwargs):
     """
-    Refresh ChurchSuite small-group membership on every repeat login.
-    (First-ever login/signup is covered separately by adapters.save_user,
-    since this signal only fires for logins to an *existing* SocialAccount.)
+    Refresh ChurchSuite small-group membership on login.
+
+    social_account_updated: a repeat login to an existing SocialAccount.
+    social_account_added: a ChurchSuite account newly linked to an existing
+    user (matched by email). Brand-new signups are covered by
+    adapters.save_user.
     """
     if sociallogin.account.provider != "churchsuite":
         return

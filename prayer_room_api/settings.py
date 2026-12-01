@@ -297,6 +297,11 @@ class Settings(BaseSettings):
     SOCIALACCOUNT_STORE_TOKENS = True
     ACCOUNT_EMAIL_REQUIRED = True
     SOCIALACCOUNT_EMAIL_AUTHENTICATION = True
+    # When a ChurchSuite login matches an existing user by email (e.g. one made
+    # with createsuperuser), link the ChurchSuite account to them. Without
+    # this the login succeeds but no SocialAccount or token is ever stored, so
+    # the group sync never runs for that user.
+    SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = True
     ACCOUNT_LOGIN_METHODS = {"email"}
     SOCIALACCOUNT_ADAPTER = "prayer_room_api.adapters.SocialAccountAdapter"
 

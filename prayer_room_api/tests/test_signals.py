@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 from allauth.socialaccount.models import SocialAccount, SocialLogin
-from allauth.socialaccount.signals import social_account_updated
+from allauth.socialaccount.signals import social_account_added, social_account_updated
 from django.contrib.auth.models import User
 from django.test import TestCase
 
@@ -110,5 +110,40 @@ class GroupSyncSignalTests(TestCase):
     @patch("small_groups.tasks.sync_churchsuite_groups_for_user.delay")
     def test_ignores_other_providers(self, mock_delay):
         self._send("google", {})
+
+        mock_delay.assert_not_called()
+
+
+class GroupSyncOnConnectSignalTests(TestCase):
+    """
+    An existing user who signs in with ChurchSuite is matched by email and
+    their ChurchSuite account is connected (social_account_added), not
+    updated -- that login must sync too.
+    """
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="connectuser", email="connect@example.com"
+        )
+
+    def _send(self, provider):
+        account = SocialAccount(
+            provider=provider, uid="1", user=self.user, extra_data={"contact_id": 6}
+        )
+        sociallogin = SocialLogin(user=self.user, account=account)
+        with self.captureOnCommitCallbacks(execute=True):
+            social_account_added.send(
+                sender=SocialLogin, request=None, sociallogin=sociallogin
+            )
+
+    @patch("small_groups.tasks.sync_churchsuite_groups_for_user.delay")
+    def test_queues_group_sync_when_churchsuite_account_is_connected(self, mock_delay):
+        self._send("churchsuite")
+
+        mock_delay.assert_called_once_with(self.user.pk)
+
+    @patch("small_groups.tasks.sync_churchsuite_groups_for_user.delay")
+    def test_ignores_other_providers(self, mock_delay):
+        self._send("google")
 
         mock_delay.assert_not_called()

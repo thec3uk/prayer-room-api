@@ -26,7 +26,8 @@ class SocialAccountAdapter(DefaultSocialAccountAdapter):
 
         moderator_tags = [
             tag
-            for tag in sociallogin.account.extra_data.get("tags")
+            # ChurchSuite's current-user response has no "tags" key.
+            for tag in sociallogin.account.extra_data.get("tags") or []
             if tag["id"] in MODERATOR_TAG_IDS
         ]
 
