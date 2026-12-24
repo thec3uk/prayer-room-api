@@ -199,7 +199,8 @@ class Settings(BaseSettings):
                     "allauth.account",
                     "allauth.headless",
                     "allauth.socialaccount",
-                    "socialaccount.providers.churchsuite",
+                    "allauth.socialaccount.providers.openid_connect",
+                    "churchsuite_api",
                     "django_extensions",
                     "django_htmx",
                     "neapolitan",
@@ -294,14 +295,11 @@ class Settings(BaseSettings):
             "default": self.DEFAULT_DATABASE,
         }
 
+    # Needed for the churchsuite-api connection's tokens (see churchsuite_api).
     SOCIALACCOUNT_STORE_TOKENS = True
     ACCOUNT_EMAIL_REQUIRED = True
-    SOCIALACCOUNT_EMAIL_AUTHENTICATION = True
-    # When a ChurchSuite login matches an existing user by email (e.g. one made
-    # with createsuperuser), link the ChurchSuite account to them. Without
-    # this the login succeeds but no SocialAccount or token is ever stored, so
-    # the group sync never runs for that user.
-    SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = True
+    # No email-based linking: My ChurchSuite reports email_verified: false, and
+    # returning people are matched by contact_id instead (see adapters).
     ACCOUNT_LOGIN_METHODS = {"email"}
     SOCIALACCOUNT_ADAPTER = "prayer_room_api.adapters.SocialAccountAdapter"
 
@@ -311,24 +309,48 @@ class Settings(BaseSettings):
     CELERY_TASK_ALWAYS_EAGER = True
     CELERY_TASK_EAGER_PROPAGATES = True
 
-    def SOCIALACCOUNT_PROVIDERS(self):
+    # The ChurchSuite *users* OAuth app: the churchsuite-api allauth app below,
+    # also used to refresh its tokens (see churchsuite_api.connection).
+    CHURCHSUITE_API_CLIENT_ID = env("", key="CHURCHSUITE_CLIENT_ID")
+    CHURCHSUITE_API_CLIENT_SECRET = env("", key="CHURCHSUITE_CLIENT_SECRET")
 
-        CHURCHSUITE_CLIENT_ID = os.environ["CHURCHSUITE_CLIENT_ID"]
-        CHURCHSUITE_CLIENT_SECRET = os.environ["CHURCHSUITE_CLIENT_SECRET"]
+    def SOCIALACCOUNT_PROVIDERS(self):
+        churchsuite_oidc = {
+            "server_url": "https://login.churchsuite.com",
+            "token_auth_method": "client_secret_basic",
+            "oauth_pkce_enabled": True,
+        }
         return {
-            "churchsuite": {
-                "APP": {
-                    "provider_id": "churchsuite",
-                    "name": "Churchsuite",
-                    "client_id": CHURCHSUITE_CLIENT_ID,
-                    "secret": CHURCHSUITE_CLIENT_SECRET,
-                    "key": "thec3",
-                }
+            "openid_connect": {
+                "APPS": [
+                    # Member sign-in (My ChurchSuite OAuth app). Identity only:
+                    # ChurchSuite refuses API scopes for this app. resource_id
+                    # adds the person's contact_id to userinfo.
+                    {
+                        "provider_id": "churchsuite",
+                        "name": "ChurchSuite",
+                        "client_id": os.environ["CHURCHSUITE_LOGIN_CLIENT_ID"],
+                        "secret": os.environ["CHURCHSUITE_LOGIN_CLIENT_SECRET"],
+                        "settings": {
+                            **churchsuite_oidc,
+                            "scope": ["openid", "profile", "email", "resource_id"],
+                        },
+                    },
+                    # API access (ChurchSuite users app). Connect-only, by staff
+                    # (see adapters); offline_access gives a refresh token.
+                    {
+                        "provider_id": "churchsuite-api",
+                        "name": "ChurchSuite API",
+                        "client_id": self.CHURCHSUITE_API_CLIENT_ID,
+                        "secret": self.CHURCHSUITE_API_CLIENT_SECRET,
+                        "settings": {
+                            **churchsuite_oidc,
+                            "scope": ["openid", "full_access", "offline_access"],
+                        },
+                    },
+                ]
             }
         }
-
-    # SOCIALACCOUNT_PROVIDERS['churchsuite']['APP']['client_id'] = CHURCHSUITE_CLIENT_ID
-    # SOCIALACCOUNT_PROVIDERS['churchsuite']['APP']['secret'] = CHURCHSUITE_CLIENT_SECRET
 
     # The Remix site that allauth's emailed links and login errors point at.
     FRONTEND_URL = "https://prayer.c3.test"

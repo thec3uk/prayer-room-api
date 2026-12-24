@@ -1,9 +1,11 @@
 import logging
 
-from allauth.socialaccount.models import SocialAccount, SocialToken
+from allauth.socialaccount.models import SocialAccount
 from celery import shared_task
 from django.contrib.auth.models import User
 from django.utils import timezone
+
+from churchsuite_api.connection import ApiConnectionError, NoApiConnection, get_access_token
 
 from . import churchsuite
 from .models import C3Group, C3GroupMembership
@@ -52,9 +54,13 @@ def sync_churchsuite_groups_for_user(self, user_id):
     except User.DoesNotExist:
         return "User not found"
 
-    social_account = SocialAccount.objects.filter(
-        user=user, provider="churchsuite"
-    ).first()
+    # Most recently used: an older record from before the My ChurchSuite
+    # sign-in may still exist, without a contact_id.
+    social_account = (
+        SocialAccount.objects.filter(user=user, provider="churchsuite")
+        .order_by("-last_login")
+        .first()
+    )
     if social_account is None:
         return "User has no ChurchSuite account"
 
@@ -62,34 +68,30 @@ def sync_churchsuite_groups_for_user(self, user_id):
     if not contact_id:
         return "ChurchSuite account has no linked contact_id"
 
-    social_token = SocialToken.objects.filter(account=social_account).first()
-    if social_token is None:
-        return "No ChurchSuite access token stored for user"
+    token, problem = _api_token()
+    if problem:
+        return problem
 
     try:
-        group_ids = churchsuite.fetch_group_ids_for_contact(
-            social_token.token, contact_id
-        )
+        group_ids = churchsuite.fetch_group_ids_for_contact(token, contact_id)
     except Exception as e:
         logger.warning(f"ChurchSuite group sync failed for user {user_id}: {e}")
         return f"ChurchSuite API error: {e}"
 
-    _reconcile_user_groups(user, group_ids, social_token.token)
+    _reconcile_user_groups(user, group_ids, token)
     return f"Synced {len(group_ids)} group(s) for user {user_id}"
 
 
-def _select_bulk_sync_token(social_accounts):
-    """
-    Pick a ChurchSuite token to use for the account-wide membership fetch.
-    Ordinary members may not have permission to read every group's roster in
-    ChurchSuite, so prefer a token belonging to a staff/moderator user.
-    """
-    ordered = social_accounts.order_by("-user__is_staff")
-    for social_account in ordered:
-        token = SocialToken.objects.filter(account=social_account).first()
-        if token is not None:
-            return token
-    return None
+def _api_token():
+    """(token, None), or (None, a message saying why the API can't be used)."""
+    try:
+        return get_access_token(), None
+    except NoApiConnection:
+        logger.warning("ChurchSuite group sync skipped: the API isn't connected")
+        return None, "ChurchSuite API is not connected"
+    except ApiConnectionError as e:
+        logger.error(f"ChurchSuite group sync skipped: API connection failed: {e}")
+        return None, f"ChurchSuite API connection failed: {e}"
 
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=60)
@@ -102,12 +104,12 @@ def sync_all_churchsuite_groups(self):
     if not social_accounts.exists():
         return "No ChurchSuite-linked users"
 
-    seed_token = _select_bulk_sync_token(social_accounts)
-    if seed_token is None:
-        return "No ChurchSuite access token available to run nightly sync"
+    token, problem = _api_token()
+    if problem:
+        return problem
 
     try:
-        membership_map = churchsuite.fetch_all_active_members(seed_token.token)
+        membership_map = churchsuite.fetch_all_active_members(token)
     except Exception as e:
         logger.error(f"Nightly ChurchSuite sync failed to fetch membership map: {e}")
         return f"ChurchSuite API error: {e}"
@@ -119,16 +121,6 @@ def sync_all_churchsuite_groups(self):
         if not contact_id:
             skipped += 1
             continue
-
-        # Reconcile even without a personal token: the bulk membership map
-        # already tells us this user's current groups (fetched with
-        # seed_token), so a missing/revoked personal token must not leave
-        # stale membership rows in place. A personal token is only ever
-        # preferred so new-group detail lookups attribute to that user;
-        # falling back to seed_token still works since it's only used to
-        # fetch group metadata, not anything user-specific.
-        social_token = SocialToken.objects.filter(account=social_account).first()
-        token = social_token.token if social_token else seed_token.token
 
         target_group_ids = membership_map.get(contact_id, [])
         try:
