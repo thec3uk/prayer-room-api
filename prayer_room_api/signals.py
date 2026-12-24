@@ -36,20 +36,25 @@ def check_response_change(sender, instance, **kwargs):
 
 @receiver(social_account_updated)
 @receiver(social_account_added)
-def sync_group_membership_on_login(sender, request, sociallogin, **kwargs):
+def sync_churchsuite_on_login(sender, request, sociallogin, **kwargs):
     """
-    Refresh ChurchSuite small-group membership on login.
+    On login, re-check moderator status (straight away, so a new moderator
+    can use the admin at once) and queue a small-group membership refresh.
 
     social_account_updated: a repeat login to an existing SocialAccount.
-    social_account_added: a ChurchSuite account newly linked to an existing
-    user (matched by email). Brand-new signups are covered by
+    social_account_added: a ChurchSuite account connected to an existing user.
+    Returning people re-keyed by contact_id arrive as social_account_updated
+    (see adapters.pre_social_login); brand-new sign-ups are covered by
     adapters.save_user.
     """
     if sociallogin.account.provider != "churchsuite":
         return
 
     # Import here to avoid circular imports
+    from churchsuite_api.moderators import refresh_moderator_status
     from small_groups.tasks import sync_churchsuite_groups_for_user
+
+    refresh_moderator_status(sociallogin.user)
 
     user_id = sociallogin.user.pk
     transaction.on_commit(lambda: sync_churchsuite_groups_for_user.delay(user_id))
