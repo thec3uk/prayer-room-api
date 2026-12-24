@@ -1,41 +1,56 @@
 """
-Tokens for the ChurchSuite API connection (see models.ApiConnection).
+The app's access to the ChurchSuite API.
 
-ChurchSuite access tokens are short-lived; the connection keeps the refresh
-token (granted via the offline_access scope) and swaps it for a new access
-token whenever the current one has expired.
+Member sign-in (My ChurchSuite) can't call the API, so a staff admin connects
+the ChurchSuite *users* app to their account through allauth (provider
+"churchsuite-api", connect only -- see prayer_room_api.adapters). allauth
+stores that token and its refresh token (offline_access) in SocialToken.
+
+allauth doesn't refresh tokens itself, so get_access_token() does: ChurchSuite
+access tokens last an hour, and each refresh issues a new refresh token.
 """
 
 from datetime import timedelta
 
 import requests
+from allauth.socialaccount.models import SocialToken
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from .models import ApiConnection
-
-AUTHORIZE_URL = "https://login.churchsuite.com/oauth2/authorize"
+API_PROVIDER_ID = "churchsuite-api"
 TOKEN_URL = "https://login.churchsuite.com/oauth2/token"
-SCOPES = ["full_access", "offline_access"]
 
 # Refresh a little early so a token can't expire mid-request.
 EXPIRY_MARGIN = timedelta(seconds=60)
 
 
 class NoApiConnection(Exception):
-    """No admin has connected the ChurchSuite API yet."""
+    """No staff admin has connected the ChurchSuite API."""
 
 
 class ApiConnectionError(Exception):
-    """ChurchSuite refused the token request; an admin needs to reconnect."""
+    """ChurchSuite refused the refresh; an admin needs to reconnect."""
 
 
-def request_tokens(data):
-    """POST to ChurchSuite's token endpoint with the API app's credentials."""
+def _connected_token_id():
+    """The token of the staff admin who most recently connected the API."""
+    return (
+        SocialToken.objects.filter(
+            account__provider=API_PROVIDER_ID,
+            account__user__is_staff=True,
+            account__user__is_active=True,
+        )
+        .order_by("-account__last_login")
+        .values_list("pk", flat=True)
+        .first()
+    )
+
+
+def _refresh(refresh_token):
     response = requests.post(
         TOKEN_URL,
-        data=data,
+        data={"grant_type": "refresh_token", "refresh_token": refresh_token},
         auth=(settings.CHURCHSUITE_API_CLIENT_ID, settings.CHURCHSUITE_API_CLIENT_SECRET),
         timeout=15,
     )
@@ -51,42 +66,25 @@ def request_tokens(data):
     return response.json()
 
 
-def _expires_at(token_response):
-    expires_in = token_response.get("expires_in")
-    if not expires_in:
-        return None
-    return timezone.now() + timedelta(seconds=int(expires_in))
-
-
-def save_tokens(token_response, connected_by=None):
-    """Store a fresh connection, replacing any previous one."""
-    with transaction.atomic():
-        ApiConnection.objects.all().delete()
-        return ApiConnection.objects.create(
-            access_token=token_response["access_token"],
-            refresh_token=token_response.get("refresh_token", ""),
-            expires_at=_expires_at(token_response),
-            connected_by=connected_by,
-        )
-
-
 def get_access_token():
     """A valid ChurchSuite API access token, refreshing it if needed."""
+    token_id = _connected_token_id()
+    if token_id is None:
+        raise NoApiConnection()
+
     with transaction.atomic():
         # Locked so two workers don't both spend the same refresh token.
-        connection = ApiConnection.objects.select_for_update().first()
-        if connection is None:
-            raise NoApiConnection()
+        token = SocialToken.objects.select_for_update().get(pk=token_id)
+        if token.expires_at and token.expires_at > timezone.now() + EXPIRY_MARGIN:
+            return token.token
 
-        if connection.expires_at and connection.expires_at > timezone.now() + EXPIRY_MARGIN:
-            return connection.access_token
-
-        token_response = request_tokens(
-            {"grant_type": "refresh_token", "refresh_token": connection.refresh_token}
+        body = _refresh(token.token_secret)
+        token.token = body["access_token"]
+        if body.get("refresh_token"):
+            token.token_secret = body["refresh_token"]
+        expires_in = body.get("expires_in")
+        token.expires_at = (
+            timezone.now() + timedelta(seconds=int(expires_in)) if expires_in else None
         )
-        connection.access_token = token_response["access_token"]
-        if token_response.get("refresh_token"):
-            connection.refresh_token = token_response["refresh_token"]
-        connection.expires_at = _expires_at(token_response)
-        connection.save()
-        return connection.access_token
+        token.save()
+        return token.token

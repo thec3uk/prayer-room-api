@@ -75,7 +75,6 @@ urlpatterns = [
     ),
     path("api/", include(router.urls)),
     path("auth/", include("allauth.urls")),
-    path("churchsuite/", include("churchsuite_api.urls")),
     path("_allauth/", include("allauth.headless.urls")),
     path(
         "api/preferences/update/",

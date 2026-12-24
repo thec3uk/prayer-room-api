@@ -31,7 +31,6 @@ def reverse_schedule(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("churchsuite_api", "0001_initial"),
         ("django_celery_beat", "0019_alter_periodictasks_options"),
     ]
 

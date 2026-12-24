@@ -1,12 +1,15 @@
 import logging
 from typing import Any
 
+from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from allauth.socialaccount.models import SocialAccount
+from allauth.socialaccount.providers.base.constants import AuthProcess
 from django.conf import settings
 from django.db import transaction
-from django.http import HttpRequest
+from django.http import HttpRequest, HttpResponseForbidden
 
+from churchsuite_api.connection import API_PROVIDER_ID
 from churchsuite_api.linking import existing_user_for_contact
 from churchsuite_api.moderators import refresh_moderator_status
 from small_groups.tasks import sync_churchsuite_groups_for_user
@@ -28,6 +31,18 @@ class SocialAccountAdapter(DefaultSocialAccountAdapter):
         treated as a normal repeat login (updated data, group sync) instead of
         a new sign-up.
         """
+        if sociallogin.account.provider == API_PROVIDER_ID:
+            # The API app is only for a staff admin to connect API access to
+            # their account -- never to log in or sign up with.
+            is_connect = sociallogin.state.get("process") == AuthProcess.CONNECT
+            if not (is_connect and request.user.is_authenticated and request.user.is_staff):
+                raise ImmediateHttpResponse(
+                    HttpResponseForbidden(
+                        "The ChurchSuite API app can only be connected by staff."
+                    )
+                )
+            return
+
         if sociallogin.account.provider != "churchsuite" or sociallogin.is_existing:
             return
         contact_id = sociallogin.account.extra_data.get("contact_id")

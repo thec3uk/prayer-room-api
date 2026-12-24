@@ -32,15 +32,18 @@ class LoginTestMixin:
         request.user = AnonymousUser()
         return request
 
-    def _login(self, data):
+    def _login(self, data, provider_id="churchsuite", process="login", user=None, token=None):
         request = self._request()
+        if user is not None:
+            request.user = user
         with context.request_context(request):
-            provider = get_adapter().get_provider(request, "churchsuite")
+            provider = get_adapter().get_provider(request, provider_id)
             sociallogin = provider.sociallogin_from_response(request, data)
-            sociallogin.token = SocialToken(token="member-token")
+            sociallogin.token = token or SocialToken(token="member-token")
             sociallogin.state = SocialLogin.state_from_request(request)
+            sociallogin.state["process"] = process
             with self.captureOnCommitCallbacks(execute=True):
-                complete_social_login(request, sociallogin)
+                self.response = complete_social_login(request, sociallogin)
         return request
 
 
@@ -99,11 +102,67 @@ class MyChurchsuiteLoginTests(LoginTestMixin, TestCase):
         self.assertNotEqual(request.user, victim)
         mock_delay.assert_not_called()
 
-    @patch("small_groups.tasks.sync_churchsuite_groups_for_user.delay")
-    def test_member_tokens_are_not_stored(self, mock_delay):
-        self._login(userinfo(email="brand-new@example.com"))
 
-        self.assertFalse(SocialToken.objects.exists())
+class ChurchsuiteApiConnectTests(LoginTestMixin, TestCase):
+    """
+    The churchsuite-api app (ChurchSuite users app) only exists so a staff
+    admin can connect it; its stored token is the app's API access.
+    """
+
+    def api_userinfo(self):
+        return {"sub": "admin-login-1", "user_id": 3, "contact_id": 7893, "email": "a@example.com"}
+
+    def api_token(self):
+        return SocialToken(token="api-access", token_secret="api-refresh")
+
+    def test_staff_can_connect_the_api(self):
+        admin = User.objects.create_user(username="admin", email="a@example.com", is_staff=True)
+
+        self._login(
+            self.api_userinfo(),
+            provider_id="churchsuite-api",
+            process="connect",
+            user=admin,
+            token=self.api_token(),
+        )
+
+        account = SocialAccount.objects.get(provider="churchsuite-api")
+        self.assertEqual(account.user, admin)
+        token = SocialToken.objects.get(account=account)
+        self.assertEqual(token.token_secret, "api-refresh")
+
+    def test_members_cannot_connect_the_api(self):
+        member = User.objects.create_user(username="member", email="m@example.com")
+
+        self._login(
+            self.api_userinfo(),
+            provider_id="churchsuite-api",
+            process="connect",
+            user=member,
+            token=self.api_token(),
+        )
+
+        self.assertFalse(SocialAccount.objects.filter(provider="churchsuite-api").exists())
+        self.assertEqual(self.response.status_code, 403)
+
+    def test_the_api_app_cannot_be_used_to_log_in(self):
+        admin = User.objects.create_user(username="admin", email="a@example.com", is_staff=True)
+        SocialAccount.objects.create(
+            user=admin, provider="churchsuite-api", uid="admin-login-1", extra_data={}
+        )
+
+        request = self._login(self.api_userinfo(), provider_id="churchsuite-api")
+
+        self.assertFalse(request.user.is_authenticated)
+        self.assertEqual(self.response.status_code, 403)
+
+    def test_the_api_app_cannot_be_used_to_sign_up(self):
+        request = self._login(self.api_userinfo(), provider_id="churchsuite-api")
+
+        self.assertFalse(request.user.is_authenticated)
+        self.assertFalse(User.objects.filter(email="a@example.com").exists())
+        self.assertFalse(SocialAccount.objects.exists())
+        self.assertEqual(self.response.status_code, 403)
 
 
 @patch("small_groups.tasks.sync_churchsuite_groups_for_user.delay")
